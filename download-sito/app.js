@@ -328,7 +328,8 @@ const nationalPresence = () => `
     <div class="presence-map-layout">
       <div class="presence-map-box">
         <div class="italy-map" role="group" aria-label="Cartina delle regioni servite: seleziona una regione per vedere gli appalti"><p>${activeRegions.join(', ')}</p></div>
-        <div class="presence-map-key"><span><i class="map-active"></i>Regioni servite</span><span><i class="map-selected"></i>Regione selezionata</span><span><i class="map-inactive"></i>Nuove aree di intervento</span></div>
+        <div class="presence-map-key"><span class="map-scale-key">Appalti per regione <i class="map-scale" aria-hidden="true"><b style="background:#a9ddf3"></b><b style="background:#62c2ec"></b><b style="background:#1f9fd8"></b><b style="background:#007eb8"></b></i> 1 → 5+</span><span><i class="map-selected"></i>Selezionata</span><span><i class="map-inactive"></i>Nuove aree di intervento</span></div>
+        <p class="presence-hint">Seleziona una regione sulla cartina o qui sotto per vedere gli appalti.</p>
         <div class="presence-chips" role="group" aria-label="Seleziona una regione">${activeRegions.map(r=>`<button type="button" data-regione="${escHtml(r)}" aria-pressed="false">${escHtml(r)} <b>${appaltiPerRegione[r].length}</b></button>`).join('')}</div>
       </div>
       <div class="presence-map-content">
@@ -596,33 +597,93 @@ if (document.querySelector('.national-presence')) {
     // Colori della cartina: servita, passaggio del mouse, selezionata, non servita.
     const presenceRegions = {};
     let selectedRegion = null;
+    // Intensità del blu in base al numero di appalti: 1, 2, 3-4, 5 o più.
+    const presenceShades = ['#a9ddf3','#62c2ec','#1f9fd8','#007eb8'];
+    const shadeFor = n => presenceShades[n>=5?3:n>=3?2:n-1];
+    const presenceBadges = {};
+    let presenceSvg = null;
     function paintRegion(name, hover=false){
         const region=presenceRegions[name]; if(!region)return;
         const active=activeRegions.includes(name);
-        const color=name===selectedRegion?'#123e58':active?(hover?'#8bdcff':'#34b6eb'):(hover?'#b8c5ce':'#dce4ea');
+        const selected=name===selectedRegion;
+        const color=selected?'#123e58':active?(hover?'#8bdcff':shadeFor(appaltiPerRegione[name].length)):(hover?'#c9d4dc':'#dce4ea');
         region.style.setProperty('fill',color,'important');
+        region.style.opacity=selectedRegion&&!selected?'.55':'1';
+        region.style.transform=selected?'translateY(-4px)':hover&&active?'translateY(-2px)':'';
+        region.style.filter=selected?'drop-shadow(0 8px 10px rgba(18,62,88,.35))':'';
+        presenceBadges[name]?.classList.toggle('is-selected',selected);
+        presenceBadges[name]?.classList.toggle('is-dim',!!selectedRegion&&!selected);
     }
     function selectRegion(name){
-        const previous=selectedRegion; selectedRegion=name;
-        if(previous)paintRegion(previous);
-        if(name)paintRegion(name);
+        selectedRegion=name;
+        Object.keys(presenceRegions).forEach(r=>paintRegion(r));
+        // La regione selezionata va in primo piano, i numeri restano sopra.
+        const region=presenceRegions[name];
+        if(region){region.parentNode.appendChild(region);const layer=presenceSvg?.querySelector('.presence-badges');if(layer)presenceSvg.appendChild(layer);}
         document.querySelectorAll('.presence-chips button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.regione===name)));
         const detail=document.getElementById('presence-detail');
         const fallback=document.querySelector('.presence-default');
         if(!detail||!fallback)return;
         if(!name){detail.hidden=true;fallback.hidden=false;return;}
         const list=appaltiPerRegione[name]||[];
-        detail.innerHTML=`<button type="button" class="presence-back">← Tutte le regioni</button>
-          <div class="presence-eyebrow">APPALTI IN CORSO</div>
-          <h3>${escHtml(name)}</h3>
-          <p class="presence-count">${list.length} ${list.length===1?'appalto':'appalti'}</p>
-          <ul class="presence-list">${list.map(a=>`<li><b>${escHtml(a.ente)}</b><span>${escHtml(a.luogo)}${a.servizio?' · '+escHtml(a.servizio):''}</span></li>`).join('')}</ul>
+        detail.innerHTML=`<div class="presence-detail-head"><button type="button" class="presence-back">← Tutte le regioni</button></div>
+          <div class="presence-detail-title"><div><div class="presence-eyebrow">APPALTI IN CORSO</div><h3>${escHtml(name)}</h3></div><div class="presence-big"><strong>${list.length}</strong><span>${list.length===1?'appalto':'appalti'}</span></div></div>
+          <ul class="presence-list">${list.map((a,i)=>`<li style="--i:${i}"><b>${escHtml(a.ente)}</b><span>${escHtml(a.luogo)}${a.servizio?' · '+escHtml(a.servizio):''}</span></li>`).join('')}</ul>
           <a class="presence-btn" href="contatti.html#richiesta">Richiedi un sopralluogo</a>`;
         detail.querySelector('.presence-back').addEventListener('click',()=>selectRegion(null));
         fallback.hidden=true; detail.hidden=false;
         // Su smartphone il pannello è sotto la cartina: lo porta in vista.
         const box=detail.getBoundingClientRect();
         if(box.top>window.innerHeight*0.8||box.bottom<0)detail.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+    }
+    // Punto interno alla regione, il più possibile lontano dai bordi, per il numero.
+    function regionAnchor(svg, el){
+        const shapes=el instanceof SVGGeometryElement?[el]:[...el.querySelectorAll('path,polygon')];
+        const area=x=>{const b=x.getBBox();return b.width*b.height};
+        const shape=shapes.sort((a,b)=>area(b)-area(a))[0]; if(!shape)return null;
+        const b=shape.getBBox(), cx=b.x+b.width/2, cy=b.y+b.height/2, pt=svg.createSVGPoint();
+        const inside=(x,y)=>{pt.x=x;pt.y=y;return shape.isPointInFill?shape.isPointInFill(pt):true};
+        let best={x:cx,y:cy}, score=-Infinity;
+        const steps=16, m=Math.min(b.width,b.height)*0.14;
+        for(let i=1;i<steps;i++)for(let j=1;j<steps;j++){
+            const x=b.x+b.width*i/steps, y=b.y+b.height*j/steps;
+            if(!inside(x,y))continue;
+            const margin=[[m,0],[-m,0],[0,m],[0,-m],[m*.7,m*.7],[-m*.7,-m*.7],[m*.7,-m*.7],[-m*.7,m*.7]].filter(([dx,dy])=>inside(x+dx,y+dy)).length;
+            const sc=margin*1000-Math.hypot(x-cx,y-cy);
+            if(sc>score){score=sc;best={x,y};}
+        }
+        // Coordinate riportate nello spazio della cartina (gestisce eventuali gruppi trasformati).
+        const ctm=svg.getCTM(), sctm=shape.getCTM();
+        if(ctm&&sctm){pt.x=best.x;pt.y=best.y;const q=pt.matrixTransform(ctm.inverse().multiply(sctm));return {x:q.x,y:q.y};}
+        return best;
+    }
+    function addPresenceBadges(svg){
+        const NS='http://www.w3.org/2000/svg', vb=svg.viewBox.baseVal, unit=(vb&&vb.width?vb.width:610)/610;
+        const layer=document.createElementNS(NS,'g'); layer.setAttribute('class','presence-badges'); layer.setAttribute('aria-hidden','true');
+        activeRegions.forEach(name=>{
+            const region=presenceRegions[name]; if(!region)return;
+            const p=regionAnchor(svg,region); if(!p)return;
+            const n=appaltiPerRegione[name].length, r=(n>=10?23:19)*unit;
+            const g=document.createElementNS(NS,'g'); g.setAttribute('class','presence-badge'); g.setAttribute('transform',`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
+            g.innerHTML=`<circle class="pulse" r="${r}"></circle><g class="pop"><circle class="dot" r="${r}"></circle><text dy="0.35em" text-anchor="middle" font-size="${(n>=10?20:22)*unit}">${n}</text></g>`;
+            layer.appendChild(g); presenceBadges[name]=g;
+        });
+        svg.appendChild(layer);
+    }
+    // Ingresso: le regioni compaiono da nord a sud, poi i numeri.
+    function playPresenceEntrance(svg, map){
+        const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if(reduced||!('IntersectionObserver' in window)){svg.classList.add('is-in');return;}
+        const regions=Object.values(presenceRegions).map(el=>({el,y:el.getBBox().y})).sort((a,b)=>a.y-b.y);
+        regions.forEach(({el})=>{el.style.opacity='0';el.style.transform='translateY(12px)';});
+        const io=new IntersectionObserver(entries=>{
+            if(!entries[0].isIntersecting)return; io.disconnect();
+            regions.forEach(({el},i)=>{el.style.transitionDelay=`${i*45}ms`;});
+            requestAnimationFrame(()=>Object.keys(presenceRegions).forEach(r=>paintRegion(r)));
+            const total=regions.length*45+400;
+            setTimeout(()=>{regions.forEach(({el})=>el.style.transitionDelay='');svg.classList.add('is-in');},total);
+        },{threshold:.25});
+        io.observe(map);
     }
     document.querySelectorAll('.presence-chips button').forEach(b=>b.addEventListener('click',()=>selectRegion(selectedRegion===b.dataset.regione?null:b.dataset.regione)));
     document.querySelectorAll('.italy-map').forEach(map => {
@@ -646,7 +707,9 @@ if (document.querySelector('.national-presence')) {
                 const n=active?appaltiPerRegione[name].length:0;
                 region.style.setProperty('stroke','#0d293b','important');
                 region.style.setProperty('stroke-width','1.5','important');
-                region.style.transition='fill .2s ease';
+                region.style.transition='fill .2s ease, opacity .3s ease, transform .3s cubic-bezier(.2,.7,.2,1)';
+                region.style.transformBox='fill-box';
+                region.style.transformOrigin='center';
                 const title=doc.createElementNS('http://www.w3.org/2000/svg','title');
                 title.textContent=name+(active?` – ${n} ${n===1?'appalto':'appalti'}`:' – Disponibilità operativa');
                 region.querySelector('title')?.remove();
@@ -670,6 +733,9 @@ if (document.querySelector('.national-presence')) {
             svg.style.width = '100%';
             svg.style.height = '100%';
             map.replaceChildren(svg);
+            presenceSvg = svg;
+            addPresenceBadges(svg);
+            playPresenceEntrance(svg, map);
           } catch (error) {
             console.error('Caricamento cartina La Holding:', error);
           }
@@ -788,8 +854,24 @@ document.head.appendChild(presenceLightStyle);
 const presenceAppaltiStyle = document.createElement('style');
 presenceAppaltiStyle.textContent = `
 .national-presence .italy-map > p{color:#526875;font-size:14px}
-.national-presence .map-active{background:#34b6eb}
+.national-presence .presence-map-layout{align-items:start !important}
 .national-presence .map-selected{background:#123e58}
+.national-presence .map-scale-key{display:inline-flex;align-items:center;gap:8px}
+.national-presence .map-scale{display:inline-flex !important;width:auto !important;height:auto !important;gap:2px;background:none !important}
+.national-presence .map-scale b{display:block;width:14px;height:12px;border-radius:2px}
+.national-presence .presence-hint{color:#526875;font-size:13px;margin:10px 0 0;text-align:center}
+.national-presence .italy-map svg{overflow:visible}
+.national-presence .italy-map [role="button"]{outline:none}
+.national-presence .presence-badge{pointer-events:none}
+.national-presence .presence-badge .dot{fill:#fff;stroke:#123e58;stroke-width:1.5}
+.national-presence .presence-badge text{fill:#123e58;font-weight:700;font-family:inherit}
+.national-presence .presence-badge .pop{transform-box:fill-box;transform-origin:center;transform:scale(0);transition:transform .35s cubic-bezier(.3,1.6,.5,1),opacity .3s ease}
+.national-presence .is-in .presence-badge .pop{transform:scale(1)}
+.national-presence .presence-badge.is-dim .pop{opacity:.6}
+.national-presence .presence-badge.is-selected .dot{fill:#ffd84a;stroke:#123e58}
+.national-presence .presence-badge .pulse{fill:none;stroke:#ffd84a;stroke-width:3;opacity:0;transform-box:fill-box;transform-origin:center}
+.national-presence .presence-badge.is-selected .pulse{animation:presencePulse 1.8s ease-out infinite}
+@keyframes presencePulse{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(2.2)}}
 .national-presence .presence-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:16px}
 .national-presence .presence-chips button{font:inherit;font-size:13px;color:#123e58;background:#fff;border:1px solid #dce4ea;border-radius:999px;padding:6px 12px;cursor:pointer;min-height:36px}
 .national-presence .presence-chips button b{color:#007eb8;margin-left:4px}
@@ -798,13 +880,23 @@ presenceAppaltiStyle.textContent = `
 .national-presence .presence-chips button[aria-pressed="true"] b{color:#8bdcff}
 .national-presence .presence-chips button:focus-visible,.national-presence .presence-back:focus-visible{outline:3px solid #8bdcff;outline-offset:2px}
 .national-presence .italy-map [role="button"]:focus{outline:none}
-.national-presence .presence-detail{scroll-margin-top:90px}
+.national-presence .presence-map-content{position:sticky;top:96px}
+.national-presence .presence-detail{scroll-margin-top:90px;background:#fff;border:1px solid #dce4ea;border-radius:12px;padding:22px 24px;box-shadow:0 10px 30px rgba(18,62,88,.08);animation:presenceIn .35s ease both}
 .national-presence .presence-detail:focus{outline:none}
-.national-presence .presence-detail h3{margin-bottom:4px}
+.national-presence .presence-detail-title{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;padding-bottom:14px;border-bottom:3px solid #007eb8}
+.national-presence .presence-detail h3{margin:0 !important}
+.national-presence .presence-big{text-align:right;line-height:1}
+.national-presence .presence-big strong{display:block;font-size:44px;font-weight:800;color:#007eb8;letter-spacing:-1px}
+.national-presence .presence-big span{font-size:13px;color:#526875}
+.national-presence .presence-list li{animation:presenceIn .35s ease both;animation-delay:calc(var(--i,0) * 40ms)}
+@keyframes presenceIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media(max-width:600px){.national-presence .presence-map-content{position:static}.national-presence .presence-big strong{font-size:36px}}
+@media(prefers-reduced-motion:reduce){.national-presence .presence-detail,.national-presence .presence-list li{animation:none}.national-presence .presence-badge.is-selected .pulse{animation:none}.national-presence .presence-badge .pop{transition:none}}
 .national-presence .presence-back{font:inherit;font-size:13px;font-weight:600;color:#007eb8;background:none;border:0;padding:0;margin-bottom:16px;cursor:pointer}
 .national-presence .presence-count{margin-bottom:12px !important}
-.national-presence .presence-list{list-style:none;margin:0 0 20px;padding:0;max-height:420px;overflow-y:auto;border-top:1px solid #dce4ea}
+.national-presence .presence-list{list-style:none;margin:0 0 20px;padding:0;max-height:380px;overflow-y:auto}
 .national-presence .presence-list li{padding:11px 0;border-bottom:1px solid #dce4ea}
+.national-presence .presence-list li:last-child{border-bottom:0}
 .national-presence .presence-list b{display:block;color:#123e58;font-size:15px;line-height:1.35}
 .national-presence .presence-list span{display:block;color:#526875;font-size:13px;margin-top:2px}
 @media(max-width:600px){.national-presence .presence-list{max-height:none}}
