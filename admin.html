@@ -981,6 +981,7 @@
                                 <option value="In Lavorazione" ${t.stato === 'In Lavorazione' ? 'selected' : ''}>🟡 In Lavorazione</option>
                                 <option value="Risolto" ${t.stato === 'Risolto' ? 'selected' : ''}>🟢 Risolta / Chiusa</option>
                             </select>
+                            ${badgeTicketFermo(t)}
                         </td>
                         <td class="p-3 text-right">
                             <button onclick="eliminaTicket('${t.id}')" class="text-red-500 hover:text-red-700 text-xs font-bold px-2 py-1">✕</button>
@@ -1302,6 +1303,7 @@ async function confermaCambioStato(e) {
                                 <option value="In Lavorazione" ${t.stato === 'In Lavorazione' ? 'selected' : ''}>🟡 In Lavorazione</option>
                                 <option value="Risolto" ${t.stato === 'Risolto' ? 'selected' : ''}>🟢 Risolta / Chiusa</option>
                             </select>
+                            ${badgeTicketFermo(t)}
                         </td>
                         <td class="p-3 text-right">
                             <button onclick="eliminaTicket('${t.id}')" class="text-red-500 hover:text-red-700 text-xs font-bold px-2 py-1">✕</button>
@@ -1311,6 +1313,25 @@ async function confermaCambioStato(e) {
             });
         }
 
+
+        // Segnalazioni senza cambio di stato da almeno 7 giorni (stessa regola del promemoria email).
+        const GIORNI_SOGLIA_FERMA = 7;
+        function leggiDataTicket(v) {
+            if (!v) return null;
+            const s = String(v).trim();
+            const it = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ ,T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+            if (it) return new Date(+it[3], +it[2] - 1, +it[1], +(it[4] || 0), +(it[5] || 0), +(it[6] || 0));
+            const d = new Date(s);
+            return isNaN(d) ? null : d;
+        }
+        function badgeTicketFermo(t) {
+            if (t.stato !== 'Aperto' && t.stato !== 'In Lavorazione') return '';
+            const rif = leggiDataTicket(t.aggiornatoIl) || leggiDataTicket(t.creatoIl) || leggiDataTicket(t.data);
+            if (!rif) return '';
+            const giorni = Math.floor((Date.now() - rif.getTime()) / 86400000);
+            if (giorni < GIORNI_SOGLIA_FERMA) return '';
+            return `<div class="mt-1 inline-block text-xs font-semibold text-orange-700 bg-orange-100 rounded px-2 py-0.5" title="Nessun cambio di stato dal ${rif.toLocaleDateString('it-IT')}">⏰ Ferma da ${giorni} giorni</div>`;
+        }
 
         // Anteprima nell'elenco; il testo completo resta nell'archivio e nei report.
         function anteprimaTicket(value, limite) {
